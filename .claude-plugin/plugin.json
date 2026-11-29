@@ -1,0 +1,5 @@
+{
+  "name": "gpt-assistant",
+  "version": "1.0.0",
+  "description": "Consult a GPT model through the locally installed Codex CLI."
+}
