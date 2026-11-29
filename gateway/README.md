@@ -1,3 +1,3 @@
 # Claude Gateway
 
-Xem [README tại thư mục gốc](../README.md) để biết yêu cầu, cài đặt, sử dụng và giới hạn.
+See the [root README](../README.md) for requirements, installation, usage, and limitations.
