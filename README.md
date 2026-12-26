@@ -7,7 +7,7 @@ A local gateway that lets Claude Code use ChatGPT and Codex models through an el
 ## Requirements
 
 - Windows, PowerShell 5.1 or later, and an internet connection. The installer and persistent sign-in have been tested on Windows.
-- [Node.js 20 or later](https://nodejs.org/) and the [native Windows installation of Claude Code](https://code.claude.com/docs/en/setup), with `node.exe` and `claude.exe` on your PATH. The launcher currently uses `claude.exe`.
+- [Node.js 20 or later](https://nodejs.org/) and [Claude Code for Windows](https://code.claude.com/docs/en/setup) v2.1.242 or later, with `node.exe` and `claude.exe` on your PATH. The launcher uses Claude Code's [`modelPicker` setting](https://code.claude.com/docs/en/settings-reference#modelpicker).
 - An eligible ChatGPT account with permission to use its plan in the application. Model availability and usage limits depend on your account and OpenAI. The gateway does not require an API key or Codex CLI.
 - Git if you want to clone the repository. You can also download a ZIP archive.
 
@@ -40,37 +40,29 @@ To launch using the mouse, drag a project folder onto `gateway/claudegpt.cmd`. I
 
 ## Model selection
 
-Enter `/model` in a `claudegpt` session:
+Run `/model` inside `claudegpt` to choose a ChatGPT model directly. Each launch fetches the [signed-in account's model list](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference) from OpenAI. The gateway keeps the visible entries in OpenAI's order and starts on **the first visible model**. The **Default** row returns to the starting model. Restart `claudegpt` to refresh the list.
 
-| Selection | OpenAI model | Model ID |
-| --- | --- | --- |
-| Fable or Fable - GPT Astra | GPT-6.2 Astra | `gpt-6.2-astra` |
-| Opus | GPT-6.2 Sol | `gpt-6.2-sol` |
-| Sonnet | GPT-6.1 Terra | `gpt-6.1-terra` |
-| Haiku | GPT-6 Luna | `gpt-6-luna` |
+Use the arrow keys and press **s** to switch for this session only. [Pressing Enter](https://code.claude.com/docs/en/model-config#setting-your-model) also saves your choice in Claude Code's user settings, which can affect regular `claude` sessions. The gateway supplies its own starting model on each launch.
 
-Opus/Sol is the default, with initial effort set to `medium`. The gateway adds **Fable - GPT Astra** as a custom model option and also maps requests with a Fable model ID to Astra. Some Claude Code background requests also use the model assigned to Haiku. These selections use GPT, not the corresponding Claude models. To return to regular Claude, exit the gateway session and run `claude` normally.
+The picker shows each model's display name and ID. The gateway sends that ID directly to OpenAI. Claude aliases and IDs outside the visible list are rejected, including any requested explicitly by a skill or background task. To use Claude models, exit and run `claude` normally.
 
 ### Optional configuration
 
-Set environment variables **before** starting `claudegpt`. A model must be available to your account and eligible for ChatGPT plan usage.
+Set environment variables **before** starting `claudegpt`.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `GPT_FABLE_MODEL` | `gpt-6.2-astra` | Fable |
-| `GPT_MODEL` | `gpt-6.2-sol` | Opus and the starting model |
-| `GPT_SONNET_MODEL` | `gpt-6.1-terra` | Sonnet |
-| `GPT_HAIKU_MODEL` | `gpt-6-luna` | Haiku and background tasks |
+| `GPT_MODEL` | First visible model returned by OpenAI | Optional starting model ID from `/model` |
 | `GATEWAY_PORT` | Automatically selected free port | Fixed localhost port, if needed |
 
-For example, in PowerShell:
+To restore automatic selection, clear `GPT_MODEL` in the current PowerShell window before starting the gateway.
 
 ```powershell
-$env:GPT_MODEL = 'gpt-6.1-sol'
+Remove-Item Env:GPT_MODEL -ErrorAction SilentlyContinue
 claudegpt
 ```
 
-These variables apply only to the current PowerShell window unless you persist them yourself. The gateway maps `output_config.effort` to `reasoning.effort`; when Claude Code does not send a value, the gateway uses `medium`.
+These variables apply only to the current PowerShell window unless you persist them yourself. The launcher starts Claude Code with `--effort max`. The gateway forwards `output_config.effort` as `reasoning.effort` and defaults to `max` if omitted.
 
 ## Sign-in, security, and usage
 
@@ -101,12 +93,14 @@ The gateway listens on `127.0.0.1`, uses a locally generated authentication toke
 | `node` or `claude` is not found | Install the tools listed in Requirements and open a new terminal before running the installer again. |
 | Another gateway is using the session | Exit the open `claudegpt` session and try again. |
 | Sign-in fails or the token expires | Close the gateway, run `claudegpt --logout`, then run `claudegpt` and grant permission again. |
-| A model is unavailable or a usage limit is reached | Check model access and usage in ChatGPT. Choose another model available to your account with the relevant environment variable. |
+| The picker still shows Claude models | Start the session with `claudegpt`, check `claude --version`, and update Claude Code if older than v2.1.242. Managed settings can override the picker. |
+| `Cannot load ChatGPT models` | Check connectivity, sign-in and plan access. If `GPT_MODEL` is unavailable, unset it. Startup requires at least one visible model from OpenAI. |
+| A model is unavailable or a usage limit is reached | Check model access and usage in ChatGPT. Choose another model in `/model`. |
 | `unrecognized_model` appears or displayed costs look wrong | Claude Code may not recognize GPT model names. If the request completes, check the actual model and usage in ChatGPT. |
 
 ## Development and testing
 
-No npm dependencies are required to run the conversion tests:
+No npm dependencies are required to run the model selection and conversion tests:
 
 ```powershell
 node gateway/test.mjs
