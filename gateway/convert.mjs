@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
+export const DEFAULT_EFFORT = 'max';
+
 export function toResponses(body, model) {
   if (!Array.isArray(body.messages)) throw new Error('messages must be an array');
   const input = [];
@@ -20,7 +22,7 @@ export function toResponses(body, model) {
     flush();
   }
   const system = typeof body.system === 'string' ? body.system : (body.system || []).filter(b => b.type === 'text').map(b => b.text).join('\n');
-  const effort = body.output_config?.effort ?? 'medium';
+  const effort = body.output_config?.effort ?? DEFAULT_EFFORT;
   if (!['low','medium','high','xhigh','max'].includes(effort)) throw new Error(`Unsupported reasoning effort: ${effort}`);
   const result = {model, input, store:false, stream:true, reasoning:{effort}};
   if (system) result.instructions = system;

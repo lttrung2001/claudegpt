@@ -2,23 +2,22 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { signIn, logoutLocal } from './auth.mjs';
-import { toResponses, toAnthropic, anthropicEvents } from './convert.mjs';
+import { DEFAULT_EFFORT, toResponses, toAnthropic, anthropicEvents } from './convert.mjs';
+import { loadModels } from './models.mjs';
 
-const model = process.env.GPT_MODEL || 'gpt-6.2-sol';
-const sonnetModel = process.env.GPT_SONNET_MODEL || 'gpt-6.1-terra';
-const haikuModel = process.env.GPT_HAIKU_MODEL || 'gpt-6-luna';
-const fableModel = process.env.GPT_FABLE_MODEL || 'gpt-6.2-astra';
-if (![model, sonnetModel, haikuModel, fableModel].every(value => /^gpt-[a-zA-Z0-9_.-]+$/.test(value))) throw new Error('Invalid GPT model');
 if (process.argv.includes('--logout')) { logoutLocal(); process.exit(0); }
 const getToken = await signIn();
+const {model, settings} = await loadModels(await getToken(), process.env.GPT_MODEL).catch(error => {
+  console.error('Cannot load ChatGPT models:', error.message);
+  process.exit(1);
+});
 const secret = crypto.randomBytes(32).toString('hex');
 const requestedPort = Number(process.env.GATEWAY_PORT || 0);
 if (!Number.isInteger(requestedPort) || requestedPort < 0 || requestedPort > 65535) throw new Error('Invalid GATEWAY_PORT');
 
 async function complete(body) {
-  const selectedModel = /^(?:claude-)?fable(?:-|$)/.test(body.model || '') ? fableModel : body.model;
-  if (typeof selectedModel !== 'string' || !/^gpt-[a-zA-Z0-9_.-]+$/.test(selectedModel)) throw new Error('Select a GPT model in /model. This gateway does not support Claude models.');
-  const response = await fetch('https://api.openai.com/v1/responses', {method:'POST', headers:{authorization:`Bearer ${await getToken()}`,'content-type':'application/json'},body:JSON.stringify(toResponses(body,selectedModel))});
+  if (!settings.availableModels.includes(body.model)) throw new Error('Choose a listed ChatGPT model in /model.');
+  const response = await fetch('https://api.openai.com/v1/responses', {method:'POST', headers:{authorization:`Bearer ${await getToken()}`,'content-type':'application/json'},body:JSON.stringify(toResponses(body,body.model))});
   if (!response.ok) { const err = await response.text(); throw Object.assign(new Error(`OpenAI (${response.status}): ${err.slice(0,2000)}`),{status:response.status}); }
   let buffer = '', completed;
   const decoder = new TextDecoder();
@@ -35,7 +34,7 @@ async function complete(body) {
   }
   buffer += decoder.decode(); if (buffer.trim()) event(buffer);
   if (!completed) throw new Error('OpenAI stream ended without response.completed');
-  return toAnthropic(completed,body.model || model);
+  return toAnthropic(completed,body.model);
 }
 
 function json(res,status,body) { res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'}); res.end(JSON.stringify(body)); }
@@ -56,29 +55,36 @@ const server = http.createServer(async (req,res) => {
 await new Promise((resolve,reject) => {server.once('error',reject);server.listen(requestedPort,'127.0.0.1',resolve);});
 const port = server.address().port;
 console.log(`\nClaude Gateway | Using ChatGPT plan | Model: ${model} | 127.0.0.1:${port}`);
-if (!process.argv.includes('--claude')) {
-console.log('Open another PowerShell in your project and run:');
-console.log(`$env:ANTHROPIC_BASE_URL = 'http://127.0.0.1:${port}'`);
-console.log('Remove-Item Env:ANTHROPIC_API_KEY -ErrorAction SilentlyContinue');
-console.log(`$env:ANTHROPIC_AUTH_TOKEN = '${secret}'`);
-console.log(`$env:ANTHROPIC_MODEL = '${model}'`);
-console.log(`$env:ANTHROPIC_DEFAULT_HAIKU_MODEL = '${haikuModel}'`);
-console.log("$env:ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME = 'GPT Luna'");
-console.log(`$env:ANTHROPIC_DEFAULT_OPUS_MODEL = '${model}'`);
-console.log(`$env:ANTHROPIC_DEFAULT_OPUS_MODEL_NAME = 'GPT Sol'`);
-console.log(`$env:ANTHROPIC_DEFAULT_SONNET_MODEL = '${sonnetModel}'`);
-console.log(`$env:ANTHROPIC_DEFAULT_SONNET_MODEL_NAME = 'GPT Terra'`);
-console.log(`$env:ANTHROPIC_CUSTOM_MODEL_OPTION = '${fableModel}'`);
-console.log("$env:ANTHROPIC_CUSTOM_MODEL_OPTION_NAME = 'Fable - GPT Astra'");
-console.log("$env:ANTHROPIC_CUSTOM_MODEL_OPTION_DESCRIPTION = 'OpenAI GPT via ChatGPT plan'");
-console.log("$env:ENABLE_TOOL_SEARCH = 'false'");
-console.log('claude --effort medium\n');
-}
 console.log('Manage usage: https://chatgpt.com/#settings/Usage');
+const sessionEnv = {
+  ANTHROPIC_BASE_URL:`http://127.0.0.1:${port}`,
+  ANTHROPIC_AUTH_TOKEN:secret,
+  ANTHROPIC_MODEL:model,
+  ANTHROPIC_DEFAULT_MODEL:model,
+  ENABLE_TOOL_SEARCH:'false',
+};
+const clearEnv = [
+  'ANTHROPIC_API_KEY', 'ANTHROPIC_CUSTOM_MODEL_OPTION', 'ANTHROPIC_SMALL_FAST_MODEL',
+  'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL',
+  'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL',
+];
+const picker = JSON.stringify(settings);
 if (process.argv.includes('--claude')) {
-  const env = {...process.env, ANTHROPIC_BASE_URL:`http://127.0.0.1:${port}`,ANTHROPIC_AUTH_TOKEN:secret,ANTHROPIC_MODEL:model,ANTHROPIC_DEFAULT_HAIKU_MODEL:haikuModel,ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME:'GPT Luna',ANTHROPIC_DEFAULT_OPUS_MODEL:model,ANTHROPIC_DEFAULT_OPUS_MODEL_NAME:'GPT Sol',ANTHROPIC_DEFAULT_SONNET_MODEL:sonnetModel,ANTHROPIC_DEFAULT_SONNET_MODEL_NAME:'GPT Terra',ANTHROPIC_CUSTOM_MODEL_OPTION:fableModel,ANTHROPIC_CUSTOM_MODEL_OPTION_NAME:'Fable - GPT Astra',ANTHROPIC_CUSTOM_MODEL_OPTION_DESCRIPTION:'OpenAI GPT Astra via ChatGPT plan',ENABLE_TOOL_SEARCH:'false'};
-  delete env.ANTHROPIC_API_KEY;
-  const child = spawn(process.platform === 'win32' ? 'claude.exe' : 'claude', ['--effort','medium'], {stdio:'inherit',env});
+  const env = {...process.env, ...sessionEnv};
+  for (const key of clearEnv) delete env[key];
+  const child = spawn(process.platform === 'win32' ? 'claude.exe' : 'claude', ['--effort',DEFAULT_EFFORT,'--settings',picker], {stdio:'inherit',env});
   child.on('error',error => {console.error(`Cannot start Claude Code: ${error.message}`); server.close(); process.exitCode = 1;});
   child.on('exit',code => {server.close(); process.exitCode = code ?? 1;});
+} else {
+  console.log('Open another PowerShell in your project and run:');
+  console.log(`Remove-Item ${clearEnv.map(key => 'Env:' + key).join(', ')} -ErrorAction SilentlyContinue`);
+  for (const [key, value] of Object.entries(sessionEnv)) console.log(`$env:${key} = '${value}'`);
+  // Windows PowerShell 5.1 strips JSON quotes in native command arguments.
+  // Escape quotes and non-ASCII characters in model labels for the PowerShell literal.
+  const literal = picker.replace(/'|[^\x20-\x7e]/g, ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
+  console.log('$picker = New-TemporaryFile');
+  console.log('try {');
+  console.log(`  Set-Content -LiteralPath $picker.FullName -Encoding UTF8 -Value '${literal}'`);
+  console.log(`  claude --effort ${DEFAULT_EFFORT} --settings $picker.FullName`);
+  console.log('} finally { Remove-Item -LiteralPath $picker.FullName }\n');
 }
